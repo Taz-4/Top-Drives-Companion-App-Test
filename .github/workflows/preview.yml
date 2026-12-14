@@ -1,0 +1,61 @@
+name: Deploy isolated test app
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17,47 * * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: preview-pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Taz-4/Top-Drives-Companion-App
+          ref: development
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regression tests
+        working-directory: source
+        run: node --test tests/*.test.cjs
+      - name: Build isolated preview
+        run: |
+          mkdir site
+          cp source/{index.html,styles.css,app.js,app-auth.js,odds.js,luck-model.js,car-import-preflight.js,car-import-compare.js,car-import-ui.js,car-compare-ui.js,favicon.svg} site/
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = Path('site/app.js')
+          s = p.read_text()
+          s,n = re.subn(r'const SUPABASE_URL = "[^"]+";', 'const SUPABASE_URL = "https://elrpkhyneifyspxniiav.supabase.co";', s)
+          assert n == 1
+          s,n = re.subn(r'const SUPABASE_KEY = "[^"]+";', 'const SUPABASE_KEY = "sb_publishable_uveX2YaKfjXXh838VxGBjg_e63z5FFl";', s)
+          assert n == 1
+          s,n = re.subn(r'const regressionMode = [^;]+;', 'const regressionMode = false;', s)
+          assert n == 1
+          p.write_text(s)
+          h = Path('site/index.html')
+          html,n = re.subn(r'(<body\b[^>]*>)', r'\1<div style="background:#92400e;color:white;padding:12px;text-align:center;font-weight:bold">TEST ENVIRONMENT — disposable test records only</div>', h.read_text(), count=1)
+          assert n == 1
+          h.write_text(html)
+          for f in Path('site').glob('*'):
+              if f.is_file():
+                  assert all(x == 'elrpkhyneifyspxniiav' for x in re.findall(r'https://([a-z0-9]+)\.supabase\.co', f.read_text())), f
+          PY
+          node --check site/app.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment
